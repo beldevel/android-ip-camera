@@ -48,6 +48,7 @@ class LocalRecorder(
 
     companion object {
         private const val TAG = "LocalRecorder"
+        private const val AAC_FRAME_DURATION_US = (1024L * 1_000_000L + 22_050L) / 44_100L
         /** Subfolder of the public Movies directory where recordings are stored. */
         const val SUBDIR = "AndroidIPCamera"
     }
@@ -65,7 +66,7 @@ class LocalRecorder(
     private var trackIndex = -1
     private var audioTrackIndex = -1
     private var muxerStarted = false
-    private var lastAudioPtsUs = -1L
+    private var audioTimestampNormalizer = AudioTrackTimestampNormalizer(AAC_FRAME_DURATION_US)
 
     // --- Output references ---
     private var mediaStoreUri: Uri? = null
@@ -93,7 +94,7 @@ class LocalRecorder(
             released = false
             firstPtsUs = Long.MIN_VALUE
             lastPtsUs = -1L
-            lastAudioPtsUs = -1L
+            audioTimestampNormalizer = AudioTrackTimestampNormalizer(AAC_FRAME_DURATION_US)
             audioTrackIndex = -1
             val now = Date()
             val folder = generateFolder(now)
@@ -195,11 +196,7 @@ class LocalRecorder(
         synchronized(muxerLock) {
             if (released || !muxerStarted || audioTrackIndex < 0) return
             val m = muxer ?: return
-            if (firstPtsUs == Long.MIN_VALUE) return
-
-            var normalizedPts = maxOf(0L, ptsUs - firstPtsUs)
-            if (normalizedPts <= lastAudioPtsUs) normalizedPts = lastAudioPtsUs + 1L
-            lastAudioPtsUs = normalizedPts
+            val normalizedPts = audioTimestampNormalizer.normalize(ptsUs)
 
             val info = MediaCodec.BufferInfo().apply {
                 offset = 0
