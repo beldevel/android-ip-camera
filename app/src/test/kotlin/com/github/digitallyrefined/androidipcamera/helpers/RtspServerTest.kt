@@ -78,13 +78,22 @@ class RtspServerTest {
     @Test
     fun `recording shares the audio source without an active RTSP client`() {
         val received = AtomicInteger()
-        server.setRecordingAudioCallback { _, _ -> received.incrementAndGet() }
+        server.setRecordingAudioCallback({ _, _ -> received.incrementAndGet() })
         waitFor { host.audioStarted.get() == 1 }
         waitFor { host.audioSink.get() != null }
 
         host.audioSink.get()!!(byteArrayOf(1, 2, 3), nowUs())
         assertEquals(1, received.get())
 
+        server.setRecordingAudioCallback(null)
+        waitFor { host.audioStopped.get() == 1 }
+    }
+
+    @Test
+    fun `recording can request unprocessed audio from shared source`() {
+        server.setRecordingAudioCallback({ _, _ -> }, preferUnprocessed = true)
+        waitFor { host.audioStarted.get() == 1 }
+        assertTrue(host.unprocessedAudioRequested.get() == true)
         server.setRecordingAudioCallback(null)
         waitFor { host.audioStopped.get() == 1 }
     }
@@ -314,14 +323,17 @@ class RtspServerTest {
         val audioStarted = AtomicInteger()
         val audioStopped = AtomicInteger()
         val audioSink = AtomicReference<((ByteArray, Long) -> Unit)?>()
+        val unprocessedAudioRequested = AtomicReference<Boolean>()
 
         override fun port() = 0
         override fun credentials() = credentials
         override fun isStreamingEnabled() = streaming
         override fun audioFormat() = AacFormat(44100, 1)
-        override fun createAudioSource(onAccessUnit: (ByteArray, Long) -> Unit) = object : RtspAudioSource {
+        override fun createAudioSource(unprocessed: Boolean, onAccessUnit: (ByteArray, Long) -> Unit) =
+            object : RtspAudioSource {
             override fun start() {
                 audioStarted.incrementAndGet()
+                unprocessedAudioRequested.set(unprocessed)
                 audioSink.set(onAccessUnit)
             }
 

@@ -3760,7 +3760,12 @@ class StreamingService : LifecycleService() {
                     PackageManager.PERMISSION_GRANTED
                 recorder.start(includeAudio)
                 if (includeAudio) {
-                    rtspServer?.setRecordingAudioCallback { bytes, pts -> recorder.feedAudio(bytes, pts) }
+                    val preferUnprocessed = PreferenceManager.getDefaultSharedPreferences(this)
+                        .getBoolean("recording_unprocessed_audio", false)
+                    rtspServer?.setRecordingAudioCallback(
+                        { bytes, pts -> recorder.feedAudio(bytes, pts) },
+                        preferUnprocessed
+                    )
                 }
                 enc.onRecordFrame = { bytes, isKey, pts -> recorder.feedFrame(bytes, isKey, pts) }
                 enc.requestKeyFrame()

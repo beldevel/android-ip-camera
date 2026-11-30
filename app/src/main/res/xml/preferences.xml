@@ -74,6 +74,11 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:title="Recording">
+        <CheckBoxPreference
+            android:key="recording_unprocessed_audio"
+            android:title="Prefer Unprocessed Microphone Audio"
+            android:summary="Request unprocessed mic input for recordings when supported. Also affects RTSP audio while recording."
+            android:defaultValue="false" />
         <Preference
             android:key="recording_storage_uri"
             android:title="Recording Storage Location"

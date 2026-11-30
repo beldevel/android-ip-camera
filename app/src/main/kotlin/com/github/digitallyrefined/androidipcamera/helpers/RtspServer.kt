@@ -69,7 +69,7 @@ internal class RtspServer(
         fun isStreamingEnabled(): Boolean
         /** Audio track to offer, or null when audio is off or the microphone permission is missing. */
         fun audioFormat(): AacFormat?
-        fun createAudioSource(onAccessUnit: (ByteArray, Long) -> Unit): RtspAudioSource?
+        fun createAudioSource(unprocessed: Boolean, onAccessUnit: (ByteArray, Long) -> Unit): RtspAudioSource?
         /** A client needs video: the camera and H.264 encoder must run. */
         fun onClientConnected()
         fun onClientDisconnected()
@@ -148,6 +148,7 @@ internal class RtspServer(
     private val audioClock = RtpMediaClock(bootClockNanos = host::bootClockNanos)
     private val audioLock = Any()
     @Volatile private var recordingAudioCallback: ((ByteArray, Long) -> Unit)? = null
+    @Volatile private var preferUnprocessedRecordingAudio = false
 
     /** Per-stream video state: each stream has its own encoder, parameter sets and timestamps. */
     private inner class VideoSource {
@@ -157,6 +158,7 @@ internal class RtspServer(
     }
     private val videoSources = RtspStream.values().associateWith { VideoSource() }
     private var audioSource: RtspAudioSource? = null
+    private var audioSourceIsUnprocessed: Boolean? = null
 
     /** Starts listening (no-op if already running). Binding happens on the accept thread. */
     fun start() {
@@ -199,8 +201,12 @@ internal class RtspServer(
     fun hasSubVideoClients(): Boolean = connections.any { it.demandsVideo && it.stream == RtspStream.SUB }
 
     /** Shares the microphone encoder with a local recording while avoiding a second AudioRecord. */
-    fun setRecordingAudioCallback(callback: ((ByteArray, Long) -> Unit)?) {
+    fun setRecordingAudioCallback(
+        callback: ((ByteArray, Long) -> Unit)?,
+        preferUnprocessed: Boolean = false
+    ) {
         recordingAudioCallback = callback
+        preferUnprocessedRecordingAudio = callback != null && preferUnprocessed
         updateAudioDemand()
     }
 
@@ -345,11 +351,24 @@ internal class RtspServer(
         synchronized(audioLock) {
             val wanted = recordingAudioCallback != null ||
                 (running && connections.any { c -> c.session?.let { it.playing && it.audio != null } == true })
-            val current = audioSource
+            val desiredUnprocessed = preferUnprocessedRecordingAudio
+            var current = audioSource
+            if (current != null && audioSourceIsUnprocessed != desiredUnprocessed) {
+                audioSource = null
+                audioSourceIsUnprocessed = null
+                current.stop()
+                current = null
+            }
             if (wanted && current == null) {
-                audioSource = host.createAudioSource { data, ptsUs -> onAudioFrame(data, ptsUs) }?.also { it.start() }
+                audioSource = host.createAudioSource(desiredUnprocessed) { data, ptsUs ->
+                    onAudioFrame(data, ptsUs)
+                }?.also {
+                    audioSourceIsUnprocessed = desiredUnprocessed
+                    it.start()
+                }
             } else if (!wanted && current != null) {
                 audioSource = null
+                audioSourceIsUnprocessed = null
                 current.stop()
             }
         }

@@ -1,12 +1,15 @@
 package com.github.digitallyrefined.androidipcamera.helpers
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaRecorder
+import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
 import java.io.IOException
 import kotlin.math.abs
@@ -19,7 +22,8 @@ import kotlin.math.abs
 internal class AacAudioSource(
     private val context: Context,
     private val onLog: (String) -> Unit,
-    private val onAccessUnit: (ByteArray, Long) -> Unit
+    private val onAccessUnit: (ByteArray, Long) -> Unit,
+    private val preferUnprocessed: Boolean = false
 ) : RtspAudioSource {
     companion object {
         val FORMAT = AacFormat(sampleRate = 44100, channels = 1)
@@ -51,14 +55,9 @@ internal class AacAudioSource(
                 FORMAT.sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
             )
             if (minBuffer <= 0) throw IOException("Invalid AudioRecord buffer size: $minBuffer")
-            record = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                FORMAT.sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(minBuffer * 2, SAMPLES_PER_FRAME * 2 * 4)
-            )
-            if (record.state != AudioRecord.STATE_INITIALIZED) throw IOException("AudioRecord could not be initialized")
+            val bufferSize = maxOf(minBuffer * 2, SAMPLES_PER_FRAME * 2 * 4)
+            record = createAudioRecord(bufferSize)
+            onLog("RTSP audio capture source: ${if (preferUnprocessed) "unprocessed (if supported)" else "microphone"}")
 
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, FORMAT.sampleRate, FORMAT.channels).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
@@ -118,6 +117,37 @@ internal class AacAudioSource(
             try { codec?.stop() } catch (_: Exception) {}
             try { codec?.release() } catch (_: Exception) {}
         }
+    }
+
+    private fun createAudioRecord(bufferSize: Int): AudioRecord {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Microphone permission not granted")
+        }
+
+        fun create(source: Int) = AudioRecord(
+            source, FORMAT.sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize
+        )
+        fun createInitialized(source: Int) = create(source).also {
+            if (it.state != AudioRecord.STATE_INITIALIZED) {
+                it.release()
+                throw IOException("AudioRecord could not be initialized")
+            }
+        }
+
+        if (!preferUnprocessed) return createInitialized(MediaRecorder.AudioSource.MIC)
+
+        val unprocessed = try {
+            create(MediaRecorder.AudioSource.UNPROCESSED)
+        } catch (e: IllegalArgumentException) {
+            onLog("Unprocessed microphone input unsupported; falling back to MIC")
+            return createInitialized(MediaRecorder.AudioSource.MIC)
+        }
+        if (unprocessed.state == AudioRecord.STATE_INITIALIZED) return unprocessed
+
+        unprocessed.release()
+        onLog("Unprocessed microphone input unavailable; falling back to MIC")
+        return createInitialized(MediaRecorder.AudioSource.MIC)
     }
 
     private fun drain(codec: MediaCodec, info: MediaCodec.BufferInfo) {

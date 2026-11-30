@@ -455,7 +455,7 @@ Notifications to an NVR contain event metadata only (topic and motion state, no 
 * **Stop Recording After Motion** (under Sensitivity, default 10 seconds): how long a motion recording keeps running after motion clears; `0` stops immediately.
 * **Continuous Clip Length** (default 5 minutes): how often continuous recording closes the current file. **Delete Oldest Clips at** (default 90%) removes the oldest recordings once that drive usage is reached.
 
-Recordings are saved to `Movies/AndroidIPCamera` by default. Choose another folder, such as one on an SD card, under **Settings > Recording > Recording Storage Location**.
+Recordings are saved to `Movies/AndroidIPCamera` by default. Choose another folder, such as one on an SD card, under **Settings > Recording > Recording Storage Location**. **Prefer Unprocessed Microphone Audio** requests Android's `UNPROCESSED` input for recordings; availability and actual processing depend on device support. The shared RTSP audio capture switches to this source while recording and returns to the normal microphone source afterward. If the device cannot initialize unprocessed input, the app logs the fallback and uses `MIC`.
 
 ONVIF and RTSP use the username and password from the Authentication settings. ONVIF discovery uses UDP multicast, so the phone and the client must be on the same network (or reachable through a VPN that forwards multicast).
 
