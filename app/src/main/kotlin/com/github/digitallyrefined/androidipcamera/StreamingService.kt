@@ -3756,7 +3756,12 @@ class StreamingService : LifecycleService() {
 
             return try {
                 val recorder = LocalRecorder(this, enc.width, enc.height, trigger)
-                recorder.start()
+                val includeAudio = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                recorder.start(includeAudio)
+                if (includeAudio) {
+                    rtspServer?.setRecordingAudioCallback { bytes, pts -> recorder.feedAudio(bytes, pts) }
+                }
                 enc.onRecordFrame = { bytes, isKey, pts -> recorder.feedFrame(bytes, isKey, pts) }
                 enc.requestKeyFrame()
                 localRecorder = recorder
@@ -3764,6 +3769,7 @@ class StreamingService : LifecycleService() {
                 Triple(true, "201 Created", recorder.statusJson())
             } catch (e: Exception) {
                 Log.e(TAG, "startRecording failed", e)
+                rtspServer?.setRecordingAudioCallback(null)
                 recordingNeeded = false
                 restoreNoViewerCameraState()
                 Triple(false, "500 Internal Server Error",
@@ -3790,6 +3796,7 @@ class StreamingService : LifecycleService() {
                     motionStopJob = null
                 }
                 h264StreamingEncoder?.h264HardwareEncoder?.onRecordFrame = null
+                rtspServer?.setRecordingAudioCallback(null)
                 val finalStatus = recorder.statusJson()
                 recorder.stop()
                 localRecorder = null
@@ -4164,6 +4171,7 @@ class StreamingService : LifecycleService() {
         stopContinuousRecording()
         try {
             h264StreamingEncoder?.h264HardwareEncoder?.onRecordFrame = null
+            rtspServer?.setRecordingAudioCallback(null)
             localRecorder?.stop()
         } catch (e: Exception) {
             Log.e(TAG, "safeStopRecording: ${e.message}")

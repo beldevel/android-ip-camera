@@ -76,6 +76,20 @@ class RtspServerTest {
     }
 
     @Test
+    fun `recording shares the audio source without an active RTSP client`() {
+        val received = AtomicInteger()
+        server.setRecordingAudioCallback { _, _ -> received.incrementAndGet() }
+        waitFor { host.audioStarted.get() == 1 }
+        waitFor { host.audioSink.get() != null }
+
+        host.audioSink.get()!!(byteArrayOf(1, 2, 3), nowUs())
+        assertEquals(1, received.get())
+
+        server.setRecordingAudioCallback(null)
+        waitFor { host.audioStopped.get() == 1 }
+    }
+
+    @Test
     fun `describe does not keep players waiting for a camera that is still starting`() {
         // No frames at all: the camera is still starting. VLC fails OPTIONS + DESCRIBE after 5 s.
         client().use { c ->

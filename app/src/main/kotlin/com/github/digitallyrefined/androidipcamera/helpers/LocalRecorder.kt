@@ -3,6 +3,7 @@ package com.github.digitallyrefined.androidipcamera.helpers
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaScannerConnection
@@ -62,7 +63,9 @@ class LocalRecorder(
     @Volatile private var released = false
     private var muxer: MediaMuxer? = null
     private var trackIndex = -1
+    private var audioTrackIndex = -1
     private var muxerStarted = false
+    private var lastAudioPtsUs = -1L
 
     // --- Output references ---
     private var mediaStoreUri: Uri? = null
@@ -81,15 +84,17 @@ class LocalRecorder(
     private var lastPtsUs = -1L
 
     /**
-     * Create the output file and MediaMuxer. The muxer track is NOT added here — it
-     * requires the first keyframe's SPS/PPS, which arrives in [feedFrame].
+     * Create the output file and MediaMuxer. The optional AAC track is added here; the H.264
+     * track waits for the first keyframe's SPS/PPS, which arrives in [feedFrame].
      */
-    fun start() {
+    fun start(includeAudio: Boolean = false) {
         synchronized(muxerLock) {
             check(!isRecording) { "Already recording" }
             released = false
             firstPtsUs = Long.MIN_VALUE
             lastPtsUs = -1L
+            lastAudioPtsUs = -1L
+            audioTrackIndex = -1
             val now = Date()
             val folder = generateFolder(now)
             val filename = generateFilename(now)
@@ -149,6 +154,9 @@ class LocalRecorder(
                     muxer = MediaMuxer(file.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                 }
 
+                if (includeAudio) {
+                    audioTrackIndex = requireNotNull(muxer).addTrack(createAudioFormat())
+                }
                 isRecording = true
                 recordingStartTimeMs = System.currentTimeMillis()
                 Log.i(TAG, "Recording initialized: ${recordingLocation()}")
@@ -178,6 +186,32 @@ class LocalRecorder(
                 if (!initTrack(annexB)) return     // wait for a keyframe that contains SPS/PPS
             }
             writeFrame(annexB, isKeyframe, ptsUs)
+        }
+    }
+
+    /** Feed one AAC access unit from the shared microphone encoder. */
+    fun feedAudio(accessUnit: ByteArray, ptsUs: Long) {
+        if (released) return
+        synchronized(muxerLock) {
+            if (released || !muxerStarted || audioTrackIndex < 0) return
+            val m = muxer ?: return
+            if (firstPtsUs == Long.MIN_VALUE) return
+
+            var normalizedPts = maxOf(0L, ptsUs - firstPtsUs)
+            if (normalizedPts <= lastAudioPtsUs) normalizedPts = lastAudioPtsUs + 1L
+            lastAudioPtsUs = normalizedPts
+
+            val info = MediaCodec.BufferInfo().apply {
+                offset = 0
+                size = accessUnit.size
+                presentationTimeUs = normalizedPts
+                flags = 0
+            }
+            try {
+                m.writeSampleData(audioTrackIndex, ByteBuffer.wrap(accessUnit), info)
+            } catch (e: Exception) {
+                Log.e(TAG, "write audio sample: ${e.message}")
+            }
         }
     }
 
@@ -233,6 +267,7 @@ class LocalRecorder(
         put("durationMs", if (isRecording) System.currentTimeMillis() - recordingStartTimeMs else 0)
         put("width", width)
         put("height", height)
+        put("audio", audioTrackIndex >= 0)
     }.toString()
 
     // ---- Private implementation ----
@@ -267,6 +302,22 @@ class LocalRecorder(
         muxerStarted = true
         Log.i(TAG, "Muxer track added: ${width}x${height}, SPS=${spsBytes.size}B, PPS=${ppsBytes.size}B")
         return true
+    }
+
+    private fun createAudioFormat(): MediaFormat {
+        val audio = AacAudioSource.FORMAT
+        val config = audio.audioSpecificConfig().chunked(2)
+            .map { it.toInt(16).toByte() }
+            .toByteArray()
+        return MediaFormat.createAudioFormat(
+            MediaFormat.MIMETYPE_AUDIO_AAC,
+            audio.sampleRate,
+            audio.channels
+        ).apply {
+            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+            setInteger(MediaFormat.KEY_BIT_RATE, 64_000)
+            setByteBuffer("csd-0", ByteBuffer.wrap(config))
+        }
     }
 
     /**
@@ -428,6 +479,7 @@ class LocalRecorder(
         outputUri = null
         outputFile = null
         pendingCopyFile = null
+        audioTrackIndex = -1
     }
 
     /** Recordings are grouped by year, month and day: YYYY/MM/DD. */

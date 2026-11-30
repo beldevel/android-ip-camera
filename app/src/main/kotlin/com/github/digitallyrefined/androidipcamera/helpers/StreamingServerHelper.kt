@@ -113,9 +113,9 @@ class StreamingServerHelper(
     @Volatile
     private var talkWatchdogStarted = false
 
-    // SECURITY: Rate limiting constants (only for unauthenticated connections)
+    // SECURITY: Rate limiting constants for failed authentication attempts.
     private val MAX_FAILED_ATTEMPTS = 5  // 5 failed attempts allowed
-    private val BLOCK_DURATION_MS = 15 * 60 * 1000L // 15 minutes block for unauthenticated
+    private val BLOCK_DURATION_MS = 15 * 60 * 1000L // 15 minutes
     private val RESET_WINDOW_MS = 10 * 60 * 1000L // 10 minutes reset window
 
     // Connection limits
@@ -261,35 +261,36 @@ class StreamingServerHelper(
     }
 
     private fun isRateLimited(clientIp: String): Boolean {
-        val now = System.currentTimeMillis()
-        val attempt = failedAttempts.getOrPut(clientIp) { FailedAttempt() }
-
-        // Check if currently blocked
-        if (now < attempt.blockedUntil) {
-            return true
+        val attempt = failedAttempts[clientIp] ?: return false
+        synchronized(attempt) {
+            val now = System.currentTimeMillis()
+            if (now < attempt.blockedUntil) return true
+            if (now - attempt.lastAttempt > RESET_WINDOW_MS) attempt.count = 0
+            return false
         }
-
-        // Reset counter if outside window
-        if (now - attempt.lastAttempt > RESET_WINDOW_MS) {
-            attempt.count = 0
-        }
-
-        return false
     }
 
     private fun recordFailedAttempt(clientIp: String) {
-        val now = System.currentTimeMillis()
         val attempt = failedAttempts.getOrPut(clientIp) { FailedAttempt() }
+        synchronized(attempt) {
+            val now = System.currentTimeMillis()
+            if (now - attempt.lastAttempt > RESET_WINDOW_MS) attempt.count = 0
+            if (attempt.count < Int.MAX_VALUE - 1) attempt.count++
+            attempt.lastAttempt = now
 
-        // Prevent integer overflow
-        if (attempt.count < Int.MAX_VALUE - 1) {
-            attempt.count++
+            if (attempt.count >= MAX_FAILED_ATTEMPTS) {
+                attempt.blockedUntil = now + BLOCK_DURATION_MS
+                onLog("SECURITY: IP $clientIp blocked for ${BLOCK_DURATION_MS / (60 * 1000)} minutes due to too many failed authentication attempts")
+            }
         }
-        attempt.lastAttempt = now
+    }
 
-        if (attempt.count >= MAX_FAILED_ATTEMPTS) {
-            attempt.blockedUntil = now + BLOCK_DURATION_MS
-            onLog("SECURITY: IP $clientIp blocked for ${BLOCK_DURATION_MS / (60 * 1000)} minutes due to too many unauthenticated attempts")
+    private fun clearFailedAttempts(clientIp: String) {
+        val attempt = failedAttempts[clientIp] ?: return
+        synchronized(attempt) {
+            attempt.count = 0
+            attempt.lastAttempt = 0L
+            attempt.blockedUntil = 0L
         }
     }
 
@@ -545,19 +546,8 @@ class StreamingServerHelper(
 
             if (enableAuth) {
                 if (authHeaderPair == null) {
-                    // Rate limiting ONLY applies to unauthenticated requests
-                    if (isRateLimited(clientIp)) {
-                        writeFixedResponse(
-                            writer, outputStream, "429 Too Many Requests", null,
-                            "Too Many Requests. Retry after 30 seconds or restart the app.\r\n",
-                            "Retry-After: 30\r\n" // Reduced to 30 seconds for unauthenticated
-                        )
-                        socket.close()
-                        onLog("SECURITY: Rate limited unauthenticated request from $clientIp")
-                        Thread.sleep(100)
-                        return
-                    }
-                    recordFailedAttempt(clientIp)
+                    // A challenge request has not attempted credentials. Browsers and media
+                    // clients may make several unauthenticated requests before retrying with auth.
                     writeFixedResponse(
                         writer, outputStream, "401 Unauthorized", "text/plain",
                         "Unauthorized. Check username and password in the app settings.\r\n",
@@ -616,6 +606,7 @@ class StreamingServerHelper(
                     return
                 }
             }
+            if (enableAuth) clearFailedAttempts(clientIp)
 
             // Handle Control UI and Commands
             if (uri == "/" || uri == "") {

@@ -31,7 +31,7 @@ alt="Get it on F-Droid" align="center" height="70" /></a>
 * ☁️ Optional [OpenTunnel](https://github.com/anomalyco/opentunnel) remote access outside your home network (can be [self-hosted](https://github.com/DigitallyRefined/android-ip-camera/tree/main/opentunnel-server)).
 * 🤳 Switch between the main and selfie camera.
 * 🏃 Motion detection with notifications, record on motion, continuous recording and automatic cleanup of old recordings.
-* 💾 Start manual recordings and browse, play, download or delete them in the web interface, saved to internal storage or an SD card.
+* 💾 Start manual recordings with microphone audio (when microphone permission is granted) and browse, play, download or delete them in the web interface, saved to internal storage or an SD card.
 * 📡 Optional RTSP stream (H.264 + AAC) with a lighter sub stream for players and NVRs.
 * 🛰️ Optional ONVIF camera mode for UniFi Protect, Home Assistant and other NVRs.
 * 🔐 Username and password protection with automatic or custom TLS certificates for HTTPS and RTSPS.
@@ -307,7 +307,7 @@ By default, video stays on your local network. The phone serves the stream and t
 
 Logins and streams are protected by username and password authentication across the web, RTSP and ONVIF endpoints. When TLS is enabled, the same certificate encrypts all three. You can check how credentials and certificates are handled in the source instead of trusting a privacy policy.
 
-The F-Droid release is built from this same source, and the [reproducible build workflow](https://github.com/DigitallyRefined/android-ip-camera/actions/workflows/reproducible-build.yml) checks a clean rebuild against it.
+The F-Droid release is built from this same source, and the [reproducible build workflow](https://github.com/DigitallyRefined/android-ip-camera/actions/workflows/reproducible-build.yml) checks a clean rebuild against it. Successful workflow runs also upload installable debug APKs as an artifact for 14 days; download them from the run's **Artifacts** section.
 
 ## 🤖 AI generated code disclaimer
 
@@ -352,7 +352,7 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
   * **Usage:** Query available camera sensors, their supported resolutions (for the output path that lens actually uses), device battery percentage, battery temperature in degrees Celsius (`temperatureC`), Wi-Fi signal strength, individual camera lens settings, the burned-in overlay settings (`osd`) and the overheat-pause threshold (`overheatPauseC`), plus the current main-stream encoder settings, including the negotiated `effectiveResolution` and `streamDenoise`.
   * **Format:** `application/json`
 * **Start Recording (`/record/start`, POST)**
-  * **Usage:** Start recording the live camera feed to a local MP4 file. The camera and H.264 encoder are started on demand if not already running. Manual recordings are saved under `YYYY/MM/DD/YYYY-MM-DD-HHMMSS-manual.mp4` inside the recordings folder. Recordings started by **Motion clips** use the same folder layout with a `-motion.mp4` suffix, and **Continuous recording** segments use `-continuous.mp4`.
+  * **Usage:** Start recording the live camera feed to a local MP4 file, including microphone audio when microphone permission is granted. The camera and H.264 encoder are started on demand if not already running. Manual recordings are saved under `YYYY/MM/DD/YYYY-MM-DD-HHMMSS-manual.mp4` inside the recordings folder. Recordings started by **Motion clips** use the same folder layout with a `-motion.mp4` suffix, and **Continuous recording** segments use `-continuous.mp4`.
   * **Responses:**
     * `201 Created`: Recording started; returns the recording status JSON.
     * `409 Conflict`: `{"error":"already_recording", ...}` - a recording is already in progress.
@@ -366,7 +366,7 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
     * `500 Internal Server Error`: `{"error":"stop_failed", ...}` - failed to finalize the recording.
 * **Recording Status (`/record/status`)**
   * **Usage:** Query whether a local MP4 recording is currently active.
-  * **Format:** `application/json` - `{"recording":<bool>, "uri":<string>, "durationMs":<long>, "width":<int>, "height":<int>, "mode":<string>}` (or `{"recording":false, "mode":<string>}` when idle). `mode` is `off`, `notify`, `motion` or `continuous`.
+  * **Format:** `application/json` - `{"recording":<bool>, "uri":<string>, "durationMs":<long>, "width":<int>, "height":<int>, "audio":<bool>, "mode":<string>}` while recording (or `{"recording":false, "mode":<string>}` when idle). `audio` is true when the microphone track is enabled. `mode` is `off`, `notify`, `motion` or `continuous`.
 * **Recordings Index (`/files`)**
   * **Usage:** Open `https://[ip_address]:[port]/files` in a web browser for a folder browser of the recordings stored on the device (`Movies/AndroidIPCamera`). Folders can be opened from the list or via the breadcrumb.
   * **Format:** `text/html` - static page shell that loads the current folder listing from `/files.json?dir=<relative path>`, renders folders as navigation links, and renders every entry with emoji-only 💾 **Download** and 🗑️ **Delete** buttons (the Delete button asks for confirmation and issues a `DELETE /files/<relative path>` request). File names open the recording in the browser's video player. Deleting a folder removes the folder and all of its contents.

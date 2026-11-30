@@ -67,6 +67,14 @@ jobs:
         # the XML reports as well and require them to be completely empty.
         run: python3 .github/scripts/check-lint.py
 
+      - name: Upload installable debug APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-ip-camera-debug-apks
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
   verify-reproducible:
     name: Reproducible build
     runs-on: ubuntu-latest

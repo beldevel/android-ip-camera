@@ -147,6 +147,7 @@ internal class RtspServer(
     private val epochNs = System.nanoTime()
     private val audioClock = RtpMediaClock(bootClockNanos = host::bootClockNanos)
     private val audioLock = Any()
+    @Volatile private var recordingAudioCallback: ((ByteArray, Long) -> Unit)? = null
 
     /** Per-stream video state: each stream has its own encoder, parameter sets and timestamps. */
     private inner class VideoSource {
@@ -197,6 +198,12 @@ internal class RtspServer(
     /** True while a client needs the [RtspStream.SUB] stream. */
     fun hasSubVideoClients(): Boolean = connections.any { it.demandsVideo && it.stream == RtspStream.SUB }
 
+    /** Shares the microphone encoder with a local recording while avoiding a second AudioRecord. */
+    fun setRecordingAudioCallback(callback: ((ByteArray, Long) -> Unit)?) {
+        recordingAudioCallback = callback
+        updateAudioDemand()
+    }
+
     /**
      * Called from an encoder's output thread for every access unit of [stream] (Annex-B, SPS/PPS
      * on keyframes).
@@ -223,6 +230,7 @@ internal class RtspServer(
     }
 
     private fun onAudioFrame(accessUnit: ByteArray, ptsUs: Long) {
+        recordingAudioCallback?.invoke(accessUnit, ptsUs)
         val sessions = connections.mapNotNull { c -> c.session?.takeIf { it.playing && it.audio != null } }
         if (sessions.isEmpty()) return
         val frame = MediaFrame(RtspSdp.AUDIO_TRACK, accessUnit, false, audioClock.toClockNs(ptsUs))
@@ -335,7 +343,8 @@ internal class RtspServer(
     /** Runs the shared microphone encoder exactly while some session is playing audio. */
     private fun updateAudioDemand() {
         synchronized(audioLock) {
-            val wanted = running && connections.any { c -> c.session?.let { it.playing && it.audio != null } == true }
+            val wanted = recordingAudioCallback != null ||
+                (running && connections.any { c -> c.session?.let { it.playing && it.audio != null } == true })
             val current = audioSource
             if (wanted && current == null) {
                 audioSource = host.createAudioSource { data, ptsUs -> onAudioFrame(data, ptsUs) }?.also { it.start() }
